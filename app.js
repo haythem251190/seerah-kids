@@ -51,11 +51,12 @@
     }).join('');
     var w=document.createElement('div'); w.className='admwrap';
     w.innerHTML='<div class="admbox"><h3>لوحة الأدمن</h3>'+
-      '<p>نسخة الكتالوج: '+ar(CAT.version||0)+' · حلقات الكتالوج: '+ar(Object.keys(CAT.eps||{}).length)+'</p>'+rows+
+      '<p>نسخة الكتالوج: '+ar(CAT.version||0)+' · حلقات الكتالوج: '+ar(Object.keys(CAT.eps||{}).length)+'</p>'+'<div id="admStats"></div>'+rows+
       '<button class="btn gold" id="admUpd" style="width:100%;margin-top:8px">تحديث الكتالوج</button>'+
       '<button class="btn ghost" id="admClr" style="width:100%;margin-top:6px">مسح التنزيلات</button>'+
       '<button class="btn ghost" id="admClose" style="width:100%;margin-top:6px">قفل</button></div>';
     document.body.appendChild(w);
+    var stb=w.querySelector('#admStats'); if(window.Stats&&stb) Stats.render(stb);
     w.querySelector('#admClose').onclick=function(){ w.parentNode.removeChild(w); };
     w.querySelector('#admUpd').onclick=function(){ fetchCatalog().then(function(n){ toast(n?('اتضافت '+ar(n)+' حلقة للكتالوج'):'الكتالوج محدّث خلاص'); w.parentNode.removeChild(w); render(); }).catch(function(){ toast('مفيش نت دلوقتي'); }); };
     w.querySelector('#admClr').onclick=function(){ dlClearAll(); w.parentNode.removeChild(w); };
@@ -729,3 +730,9 @@
   render();
   setTimeout(function(){ fetchCatalog().then(function(n){ if(n) render(); }).catch(function(){}); },250);
 })();
+
+/* ---------- عدّاد الاستخدام والتحميل ---------- */
+if (window.Stats) {
+  Stats.setup({ app: "kids", ns: "haythem-kids", repo: "seerah", match: "^seerah-kids-.*\\.apk$" });
+  Stats.boot();
+}
