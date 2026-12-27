@@ -7,7 +7,7 @@ const APP = {
 };
 
 // كل لينكات الفيديو بتتغيّر من هنا بس
-const MEDIA_BASE = 'https://SEERAH-MEDIA-BASE-SET-ME/';
+const MEDIA_BASE = 'https://github.com/haythem251190/seerah/releases/download/kids-v1/';
 const CATALOG_URL = 'https://raw.githubusercontent.com/haythem251190/seerah/main/catalog.json';
 const OPEN_COUNT = 40, LOOKAHEAD = 0;
 const BUNDLED = 5; // عدد الحلقات الموجودة جوه التطبيق
