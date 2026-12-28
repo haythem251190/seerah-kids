@@ -25,8 +25,10 @@
   var CAT={version:0,eps:{}};
   function loadCat(){ try{var c=JSON.parse(localStorage.getItem('seerahkids.cat')||'null'); if(c&&c.eps){CAT=c;applyCat();}}catch(e){} }
   function applyCat(){ Object.keys(CAT.eps||{}).forEach(function(id){ var ep=findEp(id), c=CAT.eps[id]; if(!ep||!c) return;
-      ep.remoteUrl=c.url||''; ep.catLang=c.lang||''; ep.catDur=c.duration_sec||0; ep.catSize=c.size_bytes||0;
-      if(c.title&&!ep.title) ep.title=c.title; if(c.companion&&!ep.khuluq) ep.khuluq=c.companion;
+      ep.remoteUrl=c.url||''; ep.catLang=c.lang||''; ep.catDur=c.duration_sec||0; ep.catSize=c.size_bytes||0; ep.catSha=c.sha256||'';
+      if(ep.catSha){ var had=''; try{ had=localStorage.getItem('seerahkids.sha.'+id)||''; }catch(e){}
+        if(had && had!==ep.catSha){ LOCAL[id]=false; ep.stale=true; } }
+      if(c.title) ep.title=c.title; if(c.companion&&!ep.khuluq) ep.khuluq=c.companion;
       if(c.url) ep.available=true; }); }
   function fetchCatalog(){
     if(typeof fetch!=='function') return Promise.reject(new Error('no fetch'));
@@ -35,38 +37,109 @@
         if(!cat||!cat.episodes||!cat.episodes.length) return 0;
         var v=+(cat.catalog_version||0);
         if(v<=(CAT.version||0)){ return 0; }
-        var map={}; cat.episodes.forEach(function(e){ if(e&&e.id) map[e.id]=e; });
+        var old={}; Object.keys(CAT.eps||{}).forEach(function(k){ old[k]=CAT.eps[k]; });
+        var map={}, nw=0;
+        cat.episodes.forEach(function(e){ if(e&&e.id){ map[e.id]=e;
+          var o=old[e.id];
+          if(!o || JSON.stringify(o)!==JSON.stringify(e)) nw++; } });
         CAT={version:v,eps:map,updated:cat.updated_at||''};
         try{ localStorage.setItem('seerahkids.cat',JSON.stringify(CAT)); }catch(e){}
-        applyCat(); return cat.episodes.length;
+        applyCat(); return nw;
       });
   }
   function catNewCount(){ var n=0; Object.keys(CAT.eps||{}).forEach(function(id){ if(!LOCAL[id]) n++; }); return n; }
+  // ============ تحديث نسخة التطبيق (إجباري لو النسخة قديمة) ============
+  function curCode(){ try{ if(window.NativeDl && NativeDl.versionCode) return +NativeDl.versionCode()||APP_CODE; }catch(e){} return APP_CODE; }
+  function openExternal(url){
+    try{ if(window.NativeDl && NativeDl.openUrl){ NativeDl.openUrl(url); return; } }catch(e){}
+    try{ window.location.href=url; }catch(e){}
+  }
+  function checkAppUpdate(){ if(!(window.NativeDl && NativeDl.versionCode)) return;
+    if(typeof fetch!=='function') return;
+    fetch(VERSION_URL,{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); })
+      .then(function(v){
+        var latest=+(v&&v.latest_version_code||0), min=+(v&&v.min_supported_version_code||0), cur=curCode();
+        if(latest>cur) showUpdate(v, cur<min);
+      }).catch(function(){});
+  }
+  function showUpdate(v, forced){
+    if(document.querySelector('.updwrap')) return;
+    var w=document.createElement('div'); w.className='updwrap';
+    w.innerHTML='<div class="updbox">'+
+      '<div class="updico">'+i('download','26px')+'</div>'+
+      '<h3>فيه تحديث جديد</h3>'+
+      '<p>نزلنا نسخة '+esc(v.latest_version_name||'')+' من التطبيق. نزّلها عشان كل حاجة تشتغل صح.</p>'+
+      (v.notes?'<p class="updnote">'+esc(v.notes)+'</p>':'')+
+      '<button class="btn gold" id="updGo" style="width:100%;margin-top:10px">تحديث التطبيق</button>'+
+      (forced?'<div class="updlock">لازم تحدّث عشان تكمّل</div>':
+              '<button class="btn ghost" id="updLater" style="width:100%;margin-top:6px">بعدين</button>')+
+      '</div>';
+    document.body.appendChild(w);
+    w.querySelector('#updGo').onclick=function(){
+      var url=(v.apk_url||'');
+      if(!url) return;
+      openExternal(url);
+      var b=w.querySelector('#updGo'); b.textContent='بيتحدّث… بعد التحميل اضغط تثبيت';
+    };
+    var later=w.querySelector('#updLater');
+    if(later) later.onclick=function(){ if(w.parentNode) w.parentNode.removeChild(w); };
+  }
+
+  var ADMIN_OK=false;
   function adminOpen(){
-    var code=window.prompt('كود الأدمن');
-    if(code!=='7777'){ toast('الكود غلط'); return; }
-    var rows=EPISODES.filter(function(e){return e.num<=(S.openCount||OPEN_COUNT)+LOOKAHEAD;}).map(function(e){
-      var st=e.remoteUrl?'كتالوج ✓':'مش متاحة';
-      return '<div class="admrow"><b>'+ar(e.num)+'</b> '+esc(e.title||'')+' — '+st+'</div>';
+    if(ADMIN_OK){ adminPanel(); return; }
+    var w=document.createElement('div'); w.className='admwrap';
+    w.innerHTML='<div class="admbox"><h3>لوحة الأدمن</h3>'+
+      '<p>اكتب الباسورد عشان تفتح اللوحة</p>'+
+      '<input id="admPass" class="adminp" type="tel" inputmode="numeric" maxlength="8" placeholder="••••">'+
+      '<div id="admMsg" class="admerr"></div>'+
+      '<button class="btn gold" id="admGo" style="width:100%;margin-top:6px">دخول</button>'+
+      '<button class="btn ghost" id="admCancel" style="width:100%;margin-top:6px">إلغاء</button></div>';
+    document.body.appendChild(w);
+    var inp=w.querySelector('#admPass'), msg=w.querySelector('#admMsg');
+    function close(){ if(w.parentNode) w.parentNode.removeChild(w); }
+    function go(){
+      if((inp.value||'').trim()==='7777'){ ADMIN_OK=true; close(); adminPanel(); }
+      else { msg.textContent='الباسورد غلط، جرّب تاني'; inp.value=''; try{inp.focus();}catch(e){} }
+    }
+    w.querySelector('#admGo').onclick=go;
+    w.querySelector('#admCancel').onclick=close;
+    inp.addEventListener('keydown',function(e){ if(e.key==='Enter') go(); });
+    setTimeout(function(){ try{inp.focus();}catch(e){} },150);
+  }
+  function adminPanel(){
+    if(!CAT.version){
+      fetchCatalog().then(function(){ var w=document.querySelector('.admwrap'); if(w&&w.parentNode) w.parentNode.removeChild(w); adminPanel(); }).catch(function(){});
+    }
+    var rows=EPISODES.map(function(e){
+      var st=LOCAL[e.id]?'منزّلة':(e.remoteUrl?'متاحة':'مش متاحة');
+      return '<div class="admrow"><b>'+ar(e.num)+'</b> '+esc(e.title||'')+' — '+st+(e.remoteUrl?' · كتالوج':'')+'</div>';
     }).join('');
     var w=document.createElement('div'); w.className='admwrap';
     w.innerHTML='<div class="admbox"><h3>لوحة الأدمن</h3>'+
-      '<p>نسخة الكتالوج: '+ar(CAT.version||0)+' · حلقات الكتالوج: '+ar(Object.keys(CAT.eps||{}).length)+'</p>'+'<div id="admStats"></div>'+rows+
-      '<button class="btn gold" id="admUpd" style="width:100%;margin-top:8px">تحديث الكتالوج</button>'+
+      '<p>نسخة الكتالوج: '+(CAT.version?ar(CAT.version):'—')+' · حلقات الكتالوج: '+ar(Object.keys(CAT.eps||{}).length)+
+      ' · منزّل: '+ar(Object.keys(LOCAL).length)+'</p>'+rows+
+      '<button class="btn gold" id="admUpd" style="width:100%;margin-top:8px">تحديث المحتوى</button>'+
       '<button class="btn ghost" id="admClr" style="width:100%;margin-top:6px">مسح التنزيلات</button>'+
       '<button class="btn ghost" id="admClose" style="width:100%;margin-top:6px">قفل</button></div>';
     document.body.appendChild(w);
-    var stb=w.querySelector('#admStats'); if(window.Stats&&stb) Stats.render(stb);
-    w.querySelector('#admClose').onclick=function(){ w.parentNode.removeChild(w); };
-    w.querySelector('#admUpd').onclick=function(){ fetchCatalog().then(function(n){ toast(n?('اتضافت '+ar(n)+' حلقة للكتالوج'):'الكتالوج محدّث خلاص'); w.parentNode.removeChild(w); render(); }).catch(function(){ toast('مفيش نت دلوقتي'); }); };
-    w.querySelector('#admClr').onclick=function(){ dlClearAll(); w.parentNode.removeChild(w); };
+    function close(){ if(w.parentNode) w.parentNode.removeChild(w); }
+    w.querySelector('#admClose').onclick=close;
+    w.querySelector('#admUpd').onclick=function(){
+      w.querySelector('#admUpd').textContent='بيتحدّث…';
+      fetchCatalog().then(function(n){
+        close(); render();
+        toast(n?('تم التحديث ✓ · '+ar(n)+' حلقة جديدة'):'مفيش جديد · الكتالوج محدّث');
+      }).catch(function(){ close(); toast('مفيش نت دلوقتي، جرّب تاني'); });
+    };
+    w.querySelector('#admClr').onclick=function(){ dlClearAll(); close(); };
   }
   function toast(m){var t=el('toast');t.innerHTML='<div>'+esc(m)+'</div>';var d=t.firstChild;
     setTimeout(function(){d.classList.add('show');},10);setTimeout(function(){d.classList.remove('show');},1800);}
 
 
   // ================= تنزيل الحلقات وحفظها على الجهاز =================
-  var IDB=null, LOCAL={}, OBJURL={}, DLNOW={};
+  var IDB=null, LOCAL={}, OBJURL={}, DLNOW={}, AUTOPLAY={};
   function idb(){return new Promise(function(res,rej){ if(IDB) return res(IDB);
     var r=indexedDB.open('seerah',1);
     r.onupgradeneeded=function(){ r.result.createObjectStore('vids'); };
@@ -84,6 +157,8 @@
       .catch(function(){ LOCAL={}; return LOCAL; }); }
   function dlUrl(ep){ return ep.remoteUrl || ((typeof MEDIA_BASE!=='undefined'?MEDIA_BASE:'') + (ep.remote||'')); }
   function canDownload(ep){ return !!(ep.remoteUrl || (!ep.bundled && ep.remote)); }
+  // الكابشن القديم (فصحى) بيتعرض بس مع الفيديو المحزوم، مش مع نسخة الكتالوج (عامية، الكابشن محروق جوّاها)
+  function playingCat(ep){ return !!ep.remoteUrl && (!ep.bundled || !!LOCAL[ep.id]); }
   function download(ep,onProg){
     if(hasNative()) return downloadNative(ep,onProg);
     if(DLNOW[ep.id]) return DLNOW[ep.id];
@@ -102,7 +177,8 @@
         });})();
       }).then(function(blob){
         if(blob.size<100000) throw new Error('short');
-        return idbPut(ep.id,{blob:blob,ts:Date.now(),size:blob.size}).then(function(){
+        return idbPut(ep.id,{blob:blob,ts:Date.now(),size:blob.size,sha:ep.catSha||''}).then(function(){
+          try{ if(ep.catSha) localStorage.setItem('seerahkids.sha.'+ep.id, ep.catSha); }catch(e){}
           LOCAL[ep.id]=true; onProg && onProg(1); return blob;
         });
       }).then(function(b){ delete DLNOW[ep.id]; res(b); })
@@ -136,7 +212,7 @@
     return idbGet(ep.id).then(function(rec){
       if(!rec||!rec.blob) return null;
       OBJURL[ep.id]=URL.createObjectURL(rec.blob); LOCAL[ep.id]=true; return OBJURL[ep.id];
-    }).catch(function(){ return null; }).then(function(u){ if(u) return u; return ep.bundled?ep.video:null; });
+    }).catch(function(){ return null; }).then(function(u){ if(u) return u; return (ep.bundled && !ep.remoteUrl)?ep.video:null; });
   }
   function fmtMB(b){ return (b/1048576).toFixed(1); }
 
@@ -239,15 +315,15 @@
   function vHome(root){
     var f=EPISODES[0];
     root.innerHTML=homeHero()+
-      '<div class="sec"><div class="t"><span class="ic">'+i('film','16px')+'</span>حلقات فيديو للأطفال</div>'+
-      '<button class="all" data-go="episodes">عرض الكل</button></div>'+
+      '<div class="sec"><div class="t"><span class="ic">'+i('film','16px')+'</span>حكايات فيديو للعيال</div>'+
+      '<button class="all" data-go="episodes">شوف الكل</button></div>'+
       '<div class="grid2">'+EPISODES.slice(0,4).map(epCard).join('')+'</div>'+
-      '<div class="wide" data-open="'+f.id+'"><div><div class="h">قصص قبل النوم</div>'+
+      '<div class="wide" data-open="'+f.id+'"><div><div class="h">حكايات قبل النوم</div>'+
       '<div class="s">حكايات هادية من سيرة النبي ﷺ</div>'+
       '<span class="go">'+i('play','11px')+' استمع الآن</span></div><img src="img/bedtime.jpg" alt=""></div>'+
       '<div class="actions">'+
-      '<button class="act quiz" data-go="quiz"><span class="cir">'+i('help','20px')+'</span><span><span class="t1">أسئلة</span><br><span class="t2">اختبر معلوماتك</span></span></button>'+
-      '<button class="act games" data-go="games"><span class="cir">'+i('gamepad','20px')+'</span><span><span class="t1">ألعاب</span><br><span class="t2">العب وتعلّم</span></span></button></div>'+
+      '<button class="act quiz" data-go="quiz"><span class="cir">'+i('help','20px')+'</span><span><span class="t1">أسئلة</span><br><span class="t2">جرّب معلوماتك</span></span></button>'+
+      '<button class="act games" data-go="games"><span class="cir">'+i('gamepad','20px')+'</span><span><span class="t1">ألعاب</span><br><span class="t2">العب واتعلّم</span></span></button></div>'+
       '<div class="icons">'+
       '<button class="it" data-go="episodes"><span class="cir">'+i('book','22px')+'</span><span class="lb">قصص</span></button>'+
       '<button class="it" data-go="episodes"><span class="cir">'+i('mosque','22px')+'</span><span class="lb">سيرة</span></button>'+
@@ -269,13 +345,13 @@
     var list=EPISODES.filter(function(e){ return e.num<=lim; });
     var nw=catNewCount();
     root.innerHTML=pageHead('كل الحلقات', i('film','12px')+' '+ar(EPISODES.length)+' حلقة')+
-      '<div class="catrow"><span>كتالوج '+ar(CAT.version||0)+(nw?' · '+ar(nw)+' حلقة':' · محدّث')+'</span>'+
+      '<div class="catrow"><span>كتالوج نسخة '+ar(CAT.version||0)+' · '+ar(Object.keys(CAT.eps||{}).length)+' حلقة</span>'+
       '<button class="btn gold" id="catUpd">تحديث</button></div>'+
       '<div class="grid2">'+list.map(epCard).join('')+'</div>'+
-      (EPISODES.length>list.length?'<div class="muted" style="text-align:center;padding:8px;font-size:12px">باقي '+ar(EPISODES.length-list.length)+' حلقة هتفتح مع التحديثات الجاية</div>':'')+
+      (EPISODES.length>list.length?'<div class="muted" style="text-align:center;padding:8px;font-size:12px">فاضل '+ar(EPISODES.length-list.length)+' حلقة وهتفتح مع التحديثات الجاية</div>':'')+
       '<div style="height:8px"></div>';
     var ub=el('catUpd');
-    if(ub) ub.addEventListener('click',function(){ ub.textContent='بيتحدّث…'; fetchCatalog().then(function(n){ toast(n?('نزلت '+ar(n)+' حلقة جديدة'):'الكتالوج محدّث خلاص'); render(); }).catch(function(){ ub.textContent='حاول تاني'; toast('مفيش نت دلوقتي'); }); });
+    if(ub) ub.addEventListener('click',function(){ ub.textContent='بيتحدّث…'; fetchCatalog().then(function(n){ toast(n?('تم التحديث ✓ · '+ar(n)+' حلقة جديدة'):'مفيش جديد · الكتالوج محدّث'); render(); }).catch(function(){ ub.textContent='حاول تاني'; toast('مفيش نت دلوقتي، جرّب تاني'); }); });
   }
 
   function vEpisode(root,id){
@@ -285,9 +361,9 @@
     root.innerHTML=
       '<div class="page"><button class="back" data-back>'+i('chevR','17px')+'</button><h2>الحلقة '+ar(ep.num)+'</h2>'+
       '<button class="rbtn" data-fav="'+ep.id+'" style="background:var(--paper);color:#D8392F;border:1px solid var(--line)">'+i(fav?'heart':'heartO','16px')+'</button></div>'+
-      '<div class="pcard"><div class="vwrap" id="vwrap"><video id="pl" poster="'+ep.poster+'" playsinline preload="metadata" src="'+(ep.remoteUrl||(ep.bundled?ep.video:''))+'"></video>'+
+      '<div class="pcard"><div class="vwrap" id="vwrap"><video id="pl" poster="'+ep.poster+'" playsinline preload="metadata" src="'+(ep.remoteUrl?'':(ep.bundled?ep.video:''))+'"></video>'+
       '<span class="hd">HD</span></div>'+
-      ((!ep.remoteUrl&&window.CAPS&&window.CAPS[ep.id])?'<div class="caps" id="caps"><span id="capTxt"></span></div>':'')+
+      ((!playingCat(ep)&&window.CAPS&&window.CAPS[ep.id])?'<div class="caps" id="caps"><span id="capTxt"></span></div>':'')+
       '<div class="ptitle"><div><div class="k">'+esc(ep.title)+'</div><div class="m">قصص من السيرة النبوية للأطفال · الحلقة '+ar(ep.num)+'</div></div>'+
       '<button class="save '+(fav?'on':'')+'" data-fav="'+ep.id+'">'+i('bookmark','13px')+(fav?' محفوظة':' حفظ')+'</button></div>'+
       '<div class="controls">'+
@@ -336,10 +412,10 @@
   }
 
   function showDownloadPanel(ep,wrap){
-    var est=4.2;
+    var est=ep.catSize?(Math.round(ep.catSize/104857.6)/10):4.2;
     var cs=el('caps'); if(cs) cs.style.display='none';
     wrap.innerHTML='<div class="dlpanel">'+
-      '<div class="dlt">'+i('download','16px')+' الحلقة '+ar(ep.num)+' محتاجة تنزيل مرة واحدة</div>'+
+      '<div class="dlt">'+i('download','16px')+' الحلقة '+ar(ep.num)+' محتاجة تتنزّل مرة واحدة</div>'+
       '<div class="dls">حوالي '+ar(Math.round(est*10)/10)+' ميجا · بعد كده تشتغل بدون نت</div>'+
       '<div class="dlbar"><i id="dlfill" style="width:0%"></i></div>'+
       '<div class="dlp" id="dlpct"></div>'+
@@ -359,9 +435,10 @@
         var v=el('pl');
         if(v){ v.src=src; v.load(); }
         wrap.innerHTML='<video id="pl" poster="'+ep.poster+'" playsinline preload="metadata" src="'+src+'"></video><span class="hd">HD</span>';
-        var cs2=el('caps'); if(cs2) cs2.style.display='';
+        var cs2=el('caps'); if(cs2) cs2.style.display='none';
         wirePlayer(ep);
         sfx('ok'); toast('الحلقة اتحمّلت وبتشتغل بدون نت ✓');
+        AUTOPLAY[ep.id]=true;
         render();
       }).catch(function(e){
         btn.disabled=false; btn.textContent='حاول تاني';
@@ -396,7 +473,7 @@
     var seek=el('seek'),tcur=el('tcur'),tdur=el('tdur'),pp=el('ppBtn');
     function fmt(t){t=Math.max(0,Math.floor(t||0));return ar(Math.floor(t/60))+':'+ar(('0'+(t%60)).slice(-2));}
     v.addEventListener('loadedmetadata',function(){tdur.textContent=fmt(v.duration);});
-    var capEl=el('capTxt'), caps=(!ep.remoteUrl&&window.CAPS&&window.CAPS[ep.id])||null, capIdx=-1;
+    var capEl=el('capTxt'), caps=(!playingCat(ep)&&window.CAPS&&window.CAPS[ep.id])||null, capIdx=-1;
     function showCap(t){
       if(!caps||!capEl) return;
       var i=0;
@@ -434,7 +511,7 @@
       '<div class="muted" style="font-size:11px">تبقّى '+ar(need)+' نجوم للمستوى اللي بعده</div></div>'+
       '<span style="color:var(--gold)">'+i('trophy','26px')+'</span></div>'+
       '<div class="sec"><div class="t"><span class="ic">'+i('heart','15px')+'</span>الحلقات المفضلة</div>'+
-      '<button class="all" data-go="episodes">عرض الكل</button></div>'+
+      '<button class="all" data-go="episodes">شوف الكل</button></div>'+
       (favs.length?favs.map(function(e){
         return '<div class="favrow" data-open="'+e.id+'"><button data-fav="'+e.id+'" style="width:34px;height:34px;border-radius:50%;background:#FBE3E2;display:grid;place-items:center;color:#D8392F">'+i('heart','15px')+'</button>'+
         '<div class="t"><div class="n">'+esc(e.title)+'</div><div class="m">'+ar(e.minutes)+' دقيقة · الحلقة '+ar(e.num)+'</div></div>'+
@@ -728,11 +805,7 @@
   var m=h.match(/v=([a-z]+)(?:&id=([a-z0-9]+))?/);
   if(m){view=m[1];param=m[2]||null;}
   render();
-  setTimeout(function(){ fetchCatalog().then(function(n){ if(n) render(); }).catch(function(){}); },250);
+  // التطبيق بيسأل عن نسخة المحتوى لوحده كل ما يفتح
+  setTimeout(function(){ fetchCatalog().then(function(n){ if(n){ toast('تم التحديث ✓ · '+ar(n)+' حلقة جديدة'); render(); } }).catch(function(){}); }, 600);
+  setTimeout(checkAppUpdate, 900);
 })();
-
-/* ---------- عدّاد الاستخدام والتحميل ---------- */
-if (window.Stats) {
-  Stats.setup({ app: "kids", ns: "haythem-kids", repo: "seerah", match: "^seerah-kids-.*\\.apk$" });
-  Stats.boot();
-}
